@@ -1,4 +1,6 @@
 -- Atlas UI Library  |  local Atlas = loadstring(game:HttpGet(URL))()
+-- Funciona no PC e no celular. Ícones: nomes embutidos ("dashboard"), "rbxassetid://..."
+-- ou Nebula Icons no formato "Pack:nome" (ex.: "Lucide:house", "Phosphor:hand", "Material:view_in_ar")
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 local Players = game:GetService("Players")
@@ -390,19 +392,39 @@ pcall(function()
 	game:GetService("ContentProvider"):PreloadAsync(preload)
 end)
 local viewport = workspace.CurrentCamera.ViewportSize
-local BASE = math.min(1, viewport.X / 700, viewport.Y / 520)
+local TOUCH = UIS.TouchEnabled and not UIS.KeyboardEnabled
+local userScale = 1
+local function computeScale()
+	local v = workspace.CurrentCamera.ViewportSize
+	local fit = math.min(v.X / 700, v.Y / 520)
+	if not TOUCH then fit = math.min(1, fit) end
+	return math.clamp(fit, 0.4, 1.3) * userScale
+end
+userScale = math.clamp(tonumber(options.Scale) or 1, 0.5, 1.6)
+if TOUCH and options.KeybindList == nil then
+	options = table.clone(options)
+	options.KeybindList = false -- no celular a lista começa escondida
+end
+local BASE = computeScale()
+local scales = setmetatable({}, { __mode = "k" })
 
 -- arrasto/captura genérica de ponteiro
 local capture
-local function isPress(i) return i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch end
-local function startCapture(move, finish) capture = { move = move, finish = finish } end
+local lastPress
+local function isPress(i)
+	local press = i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch
+	if press and i.UserInputState == Enum.UserInputState.Begin then lastPress = i end
+	return press
+end
+local function startCapture(move, finish) capture = { move = move, finish = finish, input = lastPress } end
+local function sameFinger(i) return i.UserInputType ~= Enum.UserInputType.Touch or capture.input == i end
 on(UIS.InputChanged, function(i)
-	if capture and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+	if capture and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) and sameFinger(i) then
 		capture.move(i.Position)
 	end
 end)
 on(UIS.InputEnded, function(i)
-	if capture and isPress(i) then
+	if capture and isPress(i) and sameFinger(i) then
 		if capture.finish then capture.finish() end
 		capture = nil
 	end
@@ -449,14 +471,32 @@ local function pressable(btn, normal, hover)
 	on(btn.MouseButton1Up, function() tween(sc, { Scale = 1 }, FAST) end)
 end
 
+local function externalIcon(name)
+	if type(name) == "number" then return "rbxassetid://" .. name end
+	if name:match("^rbxasset") or name:match("^rbxthumb") or name:match("^https?://") then return name end
+	local pack, key = name:match("^([%w%-]+):(.+)$")
+	if not pack then return nil end
+	local ok, result = pcall(function()
+		G.__ATLAS_NEBULA = G.__ATLAS_NEBULA or loadstring(game:HttpGet("https://raw.nebulasoftworks.xyz/nebula-icon-library-loader"))()
+		local id = G.__ATLAS_NEBULA:GetIcon(key, pack)
+		assert(id, "ícone não existe")
+		return type(id) == "number" and "rbxassetid://" .. id or tostring(id):match("^%d+$") and "rbxassetid://" .. id or tostring(id)
+	end)
+	if ok then return result end
+	warn("[Atlas] Nebula Icons " .. name .. ": " .. tostring(result))
+	return nil
+end
+
 local function icon(name, size, color, parent, props)
-	local code = SYMBOLS and CODEPOINTS:match("\n" .. name .. " (%x+)")
+	local code = SYMBOLS and type(name) == "string" and CODEPOINTS:match("\n" .. name .. " (%x+)")
 	local i
 	if code then
 		i = new("TextLabel", { Size = UDim2.fromOffset(size, size), FontFace = SYMBOLS, Text = utf8.char(tonumber(code, 16)), TextColor3 = color or C.white, Parent = parent })
 		i.TextSize = size * ICON_SCALE
 	else
-		i = new("ImageLabel", { Image = asset(name), Size = UDim2.fromOffset(size, size), ImageColor3 = color or C.white, ScaleType = Enum.ScaleType.Fit, Parent = parent })
+		local image = externalIcon(name)
+		if not image then image = asset((name == "logo" or ICONS[name] or ALIAS[name]) and name or "dashboard") end
+		i = new("ImageLabel", { Image = image, Size = UDim2.fromOffset(size, size), ImageColor3 = color or C.white, ScaleType = Enum.ScaleType.Fit, Parent = parent })
 	end
 	for k, v in props or {} do
 		if code then k = k == "ImageTransparency" and "TextTransparency" or k == "ImageColor3" and "TextColor3" or k end
@@ -634,7 +674,7 @@ draggable(handle, win, 9, function(dragging)
 	tween(shadowFar, { BlurRadius = UDim.new(0, dragging and 135 or 110) }, DUR)
 end)
 local logo = icon("logo", 18, C.white, top, { Position = UDim2.fromOffset(12, 11) })
-if options.Icon then logo.Image = options.Icon end
+if options.Icon then logo.Image = externalIcon(options.Icon) or logo.Image end
 local function rich(t) return (tostring(t):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")) end
 label(top, rich(options.Title or "Atlas") .. ' <font color="#85858e" weight="Medium">' .. rich(options.Subtitle or "") .. '</font>', 13, C.white, SEMI, { RichText = true, Position = UDim2.fromOffset(36, 0), Size = UDim2.new(0, 400, 1, -1) })
 
@@ -669,6 +709,7 @@ local overlay = new("Frame", { Size = UDim2.fromScale(1, 1), ZIndex = 20, Parent
 -- ===================== notificações =====================
 local notifFlag, toasts = true, {}
 local toastRoot = new("Frame", { AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -18, 1, -18), Size = UDim2.fromOffset(290, 0), ZIndex = 40, Parent = gui })
+scales[new("UIScale", { Scale = BASE, Parent = toastRoot })] = true
 local function restack()
 	local y = 0
 	for i = #toasts, 1, -1 do
@@ -760,6 +801,7 @@ local function Popup(anchor, width, height, onClose)
 	local backShadow = shadow(back, 30, 1, 12)
 	back.BackgroundTransparency = 1
 	local popScale = new("UIScale", { Scale = BASE, Parent = layer.host })
+	scales[popScale] = true
 	layer.host.AnchorPoint = Vector2.new(1, 0)
 	local p = { layer = layer, panel = panel, anchor = anchor, onClose = onClose }
 	function p.depth(visible)
@@ -1274,6 +1316,7 @@ end
 local binds, binding, menuKey = {}, nil, options.MenuKey or "RightShift"
 local refreshHud
 local function Keybind(card, name, desc, key, isMenu, onPress)
+	if TOUCH and isMenu then desc = "Use the floating button" end
 	local id = card.prefix .. name
 	local f = row(card, name, desc, 32, 0, 112)
 	local b = new("TextButton", { AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, 0), Size = UDim2.fromOffset(104, 26), BackgroundColor3 = C.ctl, Parent = f })
@@ -1290,7 +1333,31 @@ local function Keybind(card, name, desc, key, isMenu, onPress)
 		if refreshHud then refreshHud() end
 	end
 	binds[#binds + 1] = rec
+	local floating
 	on(b.Activated, function()
+		if TOUCH and not isMenu then -- sem teclado: liga/desliga um botão na tela
+			if floating then
+				floating:Destroy()
+				floating = nil
+				text.Text = rec.key
+				return
+			end
+			local count = 0
+			for _, c in gui:GetChildren() do if c.Name == "KeyButton" then count += 1 end end
+			floating = new("TextButton", { Name = "KeyButton", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -18, 0.3, count * 46), Size = UDim2.fromOffset(110, 38), BackgroundColor3 = C.bg, Text = name, TextSize = 13, FontFace = font(SEMI), TextTruncate = Enum.TextTruncate.AtEnd, Parent = gui })
+			corner(floating, 10)
+			stroke(floating)
+			scales[new("UIScale", { Scale = BASE, Parent = floating })] = true
+			draggable(floating, floating, 14)
+			local press, from
+			on(floating.InputBegan, function(i) if isPress(i) then press, from = i, i.Position end end)
+			on(floating.Activated, function()
+				if press and (press.Position - from).Magnitude > 10 then return end
+				if rec.press then task.spawn(rec.press, rec.key) end
+			end)
+			text.Text = "On screen"
+			return
+		end
 		if binding then binding.set(binding.key) end
 		binding = rec
 		text.Text = "..."
@@ -1306,7 +1373,8 @@ corner(hud, 10)
 stroke(hud)
 shadow(hud, 36, 0.35, 14)
 list(hud, 0)
-local hudScale = new("UIScale", { Parent = hud })
+local hudScale = new("UIScale", { Scale = BASE, Parent = hud })
+scales[hudScale] = true
 local hh = new("TextButton", { Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = C.head, LayoutOrder = 1, Parent = hud })
 roundTop(hh, 10)
 icon("s_kb", 16, C.dim, hh, { Position = UDim2.fromOffset(10, 8) })
@@ -1332,7 +1400,8 @@ stroke(stats)
 shadow(stats, 30, 0.45, 10)
 list(stats, 4, true, { VerticalAlignment = Enum.VerticalAlignment.Center })
 pad(stats, 6, 0, 6, 0)
-local statsScale = new("UIScale", { Parent = stats })
+local statsScale = new("UIScale", { Scale = BASE, Parent = stats })
+scales[statsScale] = true
 do
 local av = new("ImageLabel", { Size = UDim2.fromOffset(30, 30), BackgroundColor3 = C.ctl, Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150"):format(LP.UserId), LayoutOrder = 1, Parent = stats })
 corner(av, 15)
@@ -1927,14 +1996,35 @@ on(closeBtn.Activated, function()
 	notify("Menu hidden", "Press " .. menuKey .. " to open", "info")
 end)
 
--- botão para reabrir no celular
-if UIS.TouchEnabled and not UIS.KeyboardEnabled then
-	local open = new("TextButton", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 10), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = C.bg, Parent = gui })
-	corner(open, 12)
+-- botão para abrir/fechar no celular (arrastável)
+if TOUCH then
+	local open = new("TextButton", { AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 8), Size = UDim2.fromOffset(46, 46), BackgroundColor3 = C.bg, Parent = gui })
+	corner(open, 14)
 	stroke(open)
-	icon("logo", 20, C.white, open, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
-	on(open.Activated, function() setHidden(not hidden) end)
+	shadow(open, 20, 0.35, 6)
+	scales[new("UIScale", { Scale = BASE, Parent = open })] = true
+	local mark = icon("logo", 22, C.white, open, { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+	if options.Icon then mark.Image = logo.Image end
+	draggable(open, open, 14)
+	local press, from
+	on(open.InputBegan, function(i) if isPress(i) then press, from = i, i.Position end end)
+	on(open.Activated, function()
+		if press and (press.Position - from).Magnitude > 10 then return end
+		setHidden(not hidden)
+	end)
 end
+
+-- gira a tela / muda o tamanho: reescala tudo
+local function rescale()
+	local new_ = computeScale()
+	if math.abs(new_ - BASE) < 0.001 then return end
+	BASE = new_
+	closePopup()
+	for sc in scales do sc.Scale = BASE end
+	tween(winScale, { Scale = BASE * (hidden and 0.96 or 1) })
+	tween(win, { Position = UDim2.new(0.5, 0, 0.5, -HEIGHT / 2 * BASE) })
+end
+on(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), rescale)
 
 -- ===================== busca =====================
 local searching = false
